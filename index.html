@@ -362,25 +362,29 @@ function buildPlayer() {
     atkT: -1, atkN: 0, atkDur: .26, comboT: 0, hitL: [], swings: 0, hits: 0, hitN: 0,
     parT: -1, recT: 0, dashT: 0, dashCd: 0, airDash: false, dashDir: 1, inv: .6, hurtT: 0, drop: 0,
     bAtk: 0, bPar: 0, bJmp: 0, sx: 1, sy: 1, at: 0, shield: ST.shieldMax, shCd: 0, parFlash: 0, trail: [], trT: 0,
-    cd: { bolt: 0, wind: 0, fire: 0 }, revived: false, lastJ: -9, parBoost: 0, dgT: 0, heat: 0, heatIdle: 0, sand: 0, sandMax: 4, sTr: 0
+    cd: { bolt: 0, wind: 0, fire: 0 }, wp: curWp(), adC: 0, kick: 0, slam: 0, gl: 0, souls: 0, dashVy: 0, shockDone: false, revived: false, lastJ: -9, parBoost: 0, dgT: 0, heat: 0, heatIdle: 0, sand: 0, sandMax: 4, sTr: 0
   });
 }
 function recalcHp() { P.maxHp = ST.maxHp; P.hp = Math.min(P.hp, P.maxHp); }
 function startAtk(mx) {
+  if (!P.onG && P.wp === 'boots') return bootsKick();
+  if (!P.onG && P.wp === 'hammer') return hammerSlam();
+  P.shockDone = false;
   const n = P.atkT >= 0 || P.comboT > 0 ? (P.atkN + 1) % 3 : 0;
-  P.atkN = n; P.atkT = 0; P.atkDur = ATK[n].d / (1 + ST.aspd); P.hitL.length = 0; P.swings++;
+  P.atkN = n; P.atkT = 0; P.atkDur = AT()[n].d / (1 + ST.aspd); P.hitL.length = 0; P.swings++;
   if (Math.abs(mx) > .3) P.face = sgn(mx);
-  P.vx = P.face * ATK[n].lunge; P.sx = 1.18; P.sy = .9;
+  P.vx = P.face * AT()[n].lunge; P.sx = 1.18; P.sy = .9;
   sfx('swing');
   // arco de golpe visual
-  const f = P.face, len = ATK[n].reach + 4, c = n === 2 ? 'y' : 'w', pn = P;
+  const f = P.face, len = AT()[n].reach + 4, c = n === 2 ? 'y' : 'w', pn = P;
   fx({ dur: .16, draw(p) { const k = 1 - p.t / p.dur, ox = pn.x + f * 4, oy = pn.y - 9; for (let i = 0; i < 9; i++) { const an = (-1.1 + i * .27) * (n === 1 ? -1 : 1); const r = len * (.65 + .35 * Math.sin(i / 8 * 3.14)); R(rint(ox + f * Math.cos(an) * r), rint(oy + Math.sin(an) * r * .9), 2, 2, k > .5 ? c : 'g'); } } });
   onSwing(n);
 }
 function startDash(ground, mx) {
   P.dashT = ST.dashT; P.dashCd = ST.dashCd; P.dashDir = Math.abs(mx) > .3 ? sgn(mx) : P.face; P.face = P.dashDir;
-  P.atkT = -1; P.parT = -1; P.inv = Math.max(P.inv, ST.dashT + .02);
-  if (!ground) P.airDash = true; P.vy = ground ? 0 : 0; P.sx = 1.4; P.sy = .8;
+  P.atkT = -1; P.parT = -1; P.kick = 0; P.slam = 0; P.inv = Math.max(P.inv, ST.dashT + .02);
+  P.dashVy = 0; if (P.wp === 'boots' && !ground) { if (In.sy < -.5) P.dashVy = -ST.dashSpd * .55; else if (In.sy > .55) P.dashVy = ST.dashSpd * .55; }
+  if (!ground) { P.airDash = true; P.adC = (P.adC || 0) + 1; } P.vy = 0; P.sx = 1.4; P.sy = .8;
   sfx('dash'); burst(P.x, P.y - 6, 8, ['w', 'g'], 50, .3, 1, 0);
   onDash();
 }
@@ -405,7 +409,7 @@ function updPlayer(dt) {
       if (P.onG && P.y < GY - 1 && down) { P.drop = .25; P.y += 2; P.bJmp = 0; }
       else if (P.onG && down && P.dashCd <= 0) { startDash(true, mx); P.bJmp = 0; }
       else if (P.onG || P.coy > 0) { P.vy = -ST.jump; P.onG = false; P.coy = 0; P.sx = .72; P.sy = 1.32; sfx('jump'); burst(P.x, P.y, 5, 'g', 30, .25, 1, 0); P.bJmp = 0; }
-      else if (P.dashCd <= 0 && !P.airDash) { startDash(false, mx); P.bJmp = 0; }
+      else if (P.dashCd <= 0 && airDashOK()) { startDash(false, mx); P.bJmp = 0; }
     }
     // ATAQUE
     if (P.bAtk > 0 && P.parT < 0 && P.dashT <= 0 && P.recT <= 0) {
@@ -414,15 +418,16 @@ function updPlayer(dt) {
   }
   // movimento horizontal
   if (P.dashT > 0) {
-    P.vx = P.dashDir * ST.dashSpd; P.dashT -= dt; P.vy = P.onG ? P.vy : 0;
+    P.vx = P.dashDir * ST.dashSpd; P.dashT -= dt; P.vy = P.onG ? P.vy : (P.dashVy || 0);
     P.trT -= dt; if (P.trT <= 0) { P.trT = .035; P.trail.push({ x: P.x, y: P.y, f: P.face, l: .22 }); }
-    if (P.dashT <= 0) P.vx *= .3;
+    if (P.dashT <= 0) { if (P.wp === 'boots') { P.vx *= .85; P.vy *= .4; } else P.vx *= .3; }
   } else if (!busy) {
     const slow = P.atkT >= 0 ? .5 : (P.parT >= 0 || P.recT > 0) ? 0 : 1;
     P.vx = lerp(P.vx, mx * ST.spd * slow, Math.min(1, dt * (P.onG ? 16 : 8)));
     if (mx && P.atkT < 0 && P.parT < 0 && P.recT <= 0) P.face = sgn(mx);
   } else P.vx *= (1 - Math.min(1, dt * 6));
   if (!(P.dashT > 0 && !P.onG)) P.vy += GRAV * dt;
+  wpMove(dt, mx);
   const py = P.y;
   P.x += P.vx * dt; P.y += P.vy * dt;
   const maxX = world.gateOpen || !world.locked ? world.w - 8 : world.w - 34;
@@ -432,21 +437,21 @@ function updPlayer(dt) {
   else if (P.vy >= 0 && P.drop <= 0) { for (const pl of world.plats) if (P.x > pl.x - 3 && P.x < pl.x + pl.w + 3 && py <= pl.y + 1 && P.y >= pl.y) { P.y = pl.y; landed = true; } }
   if (landed) {
     if (!P.onG) { const imp = Math.min(1, P.vy / 320); P.sx = 1 + .4 * imp; P.sy = 1 - .3 * imp; if (P.vy > 90) { burst(P.x, P.y, 6, ['g', 't'], 40, .3, 1, 0); } onLand(P.vy); }
-    P.vy = 0; P.onG = true; P.coy = .09; P.airDash = false;
+    P.vy = 0; P.onG = true; P.coy = .09; P.airDash = false; P.adC = 0;
   } else if (P.onG && P.vy !== 0) { P.onG = false; }
   else if (P.y < GY && P.vy > 0 && !landed) P.onG = false;
   // ataque em curso
   if (P.atkT >= 0) {
-    P.atkT += dt; const w = ATK[P.atkN];
+    P.atkT += dt; const w = AT()[P.atkN];
     if (P.atkT >= w.s && P.atkT <= w.e) {
-      const bx = P.face > 0 ? P.x + 2 : P.x - 2 - w.reach;
+      const bx = w.both ? P.x - w.reach : (P.face > 0 ? P.x + 2 : P.x - 2 - w.reach), bw = w.both ? w.reach * 2 : w.reach, bh = w.h || 17;
       for (const e of EN) {
         if (e.dead || P.hitL.indexOf(e) >= 0) continue;
-        const b = ebox(e); if (ov(bx, P.y - 17, w.reach, 17, b.x, b.y, b.w, b.h)) {
+        const b = ebox(e); if (ov(bx, P.y - bh, bw, bh, b.x, b.y, b.w, b.h)) {
           P.hitL.push(e);
           const crit = Math.random() < ST.crit + (P.sand > 0 ? .25 : 0);
           P.hitN++;
-          dmgE(e, ST.atk * w.m, { src: 'melee', crit, kb: w.kb, fin: P.atkN === 2 });
+          dmgE(e, ST.atk * w.m, { src: 'melee', crit, kb: w.kb, fin: P.atkN === 2 }); wpHit(e, w);
         }
       }
     }
@@ -455,6 +460,7 @@ function updPlayer(dt) {
   // parry
   if (P.parT >= 0) { P.parT += dt; if (P.parT >= ST.parWin) { P.parT = -1; P.recT = .34; sfx('whiff'); part(P.x + P.face * 8, P.y - 9, 0, -10, .3, 'G', 2, 0); } }
   P.trail = P.trail.filter(t => (t.l -= dt) > 0);
+  wpTick(dt);
   // morte por queda de vida tratada em hurtP
 }
 function drawPlayer() {
@@ -464,7 +470,7 @@ function drawPlayer() {
   const a = { t: P.at, run: P.onG && Math.abs(P.vx) > 14, air: !P.onG, atk: P.atkT >= 0 ? P.atkT / P.atkDur : -1, atkN: P.atkN, par: P.parT >= 0 || P.recT > 0, sx: P.sx, sy: P.sy };
   if (P.dead) { cx.globalAlpha = .9; }
   OVR = P.hurtT > .12 ? '#fff' : null;
-  human(P.x, P.y, P.face, PO, a); OVR = null; cx.globalAlpha = 1;
+  human(P.x, P.y, P.face, PO, a); OVR = null; cx.globalAlpha = 1; drawWpn();
   // brilho de elemento nas manoplas
   if (ST.wEl >= 0 && !P.dead) { const c = EL[ST.wEl].c; part(P.x + P.face * 7 + rnd(-1, 1), P.y - 9 + rnd(-2, 2), 0, -12, .3, c, 1, 0); }
   // guarda do parry (janela ativa = branco brilhante)
@@ -486,12 +492,13 @@ function hurtP(e, dmg, par, kb, kind) {
   if (P.inv > 0) return false;
   if (P.parT >= 0 && P.parT < ST.parWin) {
     if (par) { parryOK(e, kind); return true; }
-    floatT(P.x, P.y - 24, 'X', 'r', 2); sfx('no');     // golpe vermelho: parry não funciona
+    if (P.wp === 'shield') { dmg *= .35; kb = (kb || 70) * .3; floatT(P.x, P.y - 24, 'BLOQ', 't', 1); sfx('hit'); P.parT = -1; }
+    else { floatT(P.x, P.y - 24, 'X', 'r', 2); sfx('no'); }
   }
   let d = dmg * (P.recT > 0 ? 1.35 : 1) * (1 - ST.dr) * (P.sand > 0 ? (ST.syn.has('5+6') ? 2 : 1.5) : 1);
   if (P.sand <= 0) P.heat = (P.heat || 0) * .5;
   if (P.shield > 0) { const ab = Math.min(P.shield, d); P.shield -= ab; d -= ab; P.shCd = 12; burst(P.x, P.y - 9, 8, ['t', 'n'], 70, .3); sfx('hit'); if (d <= 0) { P.inv = .5; return false; } }
-  d = Math.max(1, Math.round(d)); P.hp -= d; P.inv = 1; P.hurtT = .26; P.atkT = -1; P.parT = -1; P.recT = 0; P.bAtk = 0;
+  d = Math.max(1, Math.round(d)); P.hp -= d; P.inv = 1; P.hurtT = .26; P.atkT = -1; P.kick = 0; P.slam = 0; P.parT = -1; P.recT = 0; P.bAtk = 0;
   P.vx = sgn(P.x - (e ? e.x : P.x - 1)) * (kb || 70); P.vy = -90; P.onG = false; P.sx = .8; P.sy = 1.2;
   hitstop(4); shake(5); vib(45); sfx('hurt'); flashScreen('#e63946', .3);
   floatT(P.x, P.y - 22, '-' + d, 'r', 2); burst(P.x, P.y - 9, 12, ['r', 'R', 'w'], 90, .45, 1, 160);
@@ -516,7 +523,7 @@ function parryOK(e, kind) {
   burst(px, py, 18, ['w', 'y', 'c'], 130, .5, 1, 0);
   floatT(P.x, P.y - 28, 'PARRY!', 'y', 2);
   if (e && !e.dead) { e.stun = e.boss ? 1.1 : 1.6; e.tel = null; e.hb = null; e.s = 'stun'; e.t = 0; e.flash = .15; e.vx = 0; burst(e.x, e.y - e.h / 2, 10, ['w', 'y'], 80, .4, 1, 0); }
-  onParry(e);
+  onParry(e); wpParry(e);
 }
 
 /* --------------------------- DANO NOS INIMIGOS --------------------------- */
@@ -561,7 +568,7 @@ function healP(v) { if (P.dead) return; v = Math.max(0, v); const h = Math.min(P
 function killE(e) {
   if (e.dead || e.dying) return;
   if (e.boss) e.dying = 2.4; else e.dead = true;   // marca antes dos ganchos para evitar recursão (explosões de Sombra)
-  run.kills++; save.kills++; run.noProg = 0; codexKill(e.type);
+  run.kills++; save.kills++; run.noProg = 0; codexKill(e.type); wpKill(e);
   hitstop(4); shake(e.boss ? 8 : 3); sfx(e.boss ? 'boom' : 'die');
   burst(e.x, e.y - e.h / 2, e.boss ? 40 : 16, e.dc || ['w', 'g', 'G'], e.boss ? 160 : 100, .6, 2, 100);
   fx({ dur: .25, draw(p) { ring(e.x, e.y - e.h / 2, 4 + p.t * 60, 'w', 1 - p.t / p.dur); } });
@@ -1551,6 +1558,7 @@ function recalc() {
   }
   s.atk = (s.atk + atkB) * (1 + dmgP); s.dr = Math.min(.5, s.dr); s.maxHp = Math.round(s.maxHp);
   if (run) { for (const id of (run.cards || [])) { const c = CARDS[id]; if (c) { s.cnt[c.g]++; c.fx(s); } } const cu = run.curse || 0; if (cu) { s.maxHp *= 1 - .2 * cu; s.atk *= 1 + .3 * cu; } s.dr = Math.min(.5, s.dr); s.maxHp = Math.max(1, Math.round(s.maxHp)); }
+  wpRecalc(s);
   s.pw = ids.length ? tot / ids.length : 1; s.sy = .8 + .2 * s.pw;
   for (let e = 0; e < NEL; e++) s.proc[e] = Math.min(.7, .15 * s.cnt[e] + (s.wEl === e ? .1 : 0));
   for (let i = 0; i < NEL; i++) for (let j = i + 1; j < NEL; j++) { if (s.cnt[i] && s.cnt[j]) s.syn.add(i + '+' + j); }
@@ -2109,6 +2117,154 @@ SC.inv = {
   }
 };
 
+/* ====== 4b. ARMAS: Punhos, Escudo, Foice, Martelo e Botas (cada uma com níveis 1-10) ====== */
+const WLV_COST = [0, 0, 150, 260, 420, 650, 980, 1500, 2300, 3500, 7000];   // custo para chegar ao nível i
+const WLV_K = [0, 0, 10, 25, 50, 90, 150, 250, 400, 650, 1200];             // abates com a arma exigidos para chegar ao nível i
+const lvMul = lv => 1 + .09 * (lv - 1) + (lv >= 10 ? .25 : 0);
+const WPN = {
+  fist: { n: 'PUNHOS', c: 'o', cost: 0, atkM: 1, d: ['EQUILIBRADO. COMBO DE 3 GOLPES.', 'BOM PARA APRENDER O PARRY.'] },
+  shield: { n: 'ESCUDO', c: 't', cost: 500, atkM: .8, spd: .95, parWin: .07, dr: .12, d: ['DEFENSIVO. PARRY MAIS LONGO.', 'VERMELHO COM PARRY: -65% DANO.', 'PARRY PERFEITO: ONDA DE CHOQUE.', 'FINAL DO COMBO ATORDOA.'] },
+  scythe: { n: 'FOICE', c: 'v', cost: 800, atkM: .95, aspd: -.08, d: ['ALCANCE LONGO, DOIS LADOS.', 'CADA ABATE CURA E COLHE ALMA.', '10 ALMAS: ONDA DE ALMAS.'] },
+  hammer: { n: 'MARTELO', c: 'r', cost: 1100, atkM: 1, spd: .88, aspd: -.25, d: ['LENTO E DEVASTADOR. ATORDOA.', 'FINAL DO COMBO ABALA O CHAO.', 'NO AR: MARTELADA DE QUEDA.'] },
+  boots: { n: 'BOTAS', c: 'c', cost: 1500, atkM: .85, spd: 1.12, jump: 1.08, dashCd: .45, d: ['DESLIZE NO AR: SEGURE PULAR.', '3 DASHES NO AR, EM DIAGONAL.', 'ATAQUE NO AR: VOADORA + PULO.', 'ACERTAR RENOVA OS DASHES.'] }
+};
+const WPN_IDS = ['fist', 'shield', 'scythe', 'hammer', 'boots'];
+const WPN_ATK = {
+  shield: [{ s: .05, e: .14, d: .3, m: 1, reach: 18, kb: 120, lunge: 35 }, { s: .05, e: .14, d: .3, m: 1.1, reach: 18, kb: 140, lunge: 35 }, { s: .09, e: .22, d: .42, m: 1.5, reach: 26, kb: 220, lunge: 150, stag: .8 }],
+  scythe: [{ s: .1, e: .2, d: .4, m: 1.05, reach: 40, h: 22, kb: 50, lunge: 40 }, { s: .1, e: .2, d: .4, m: 1.1, reach: 40, h: 22, kb: 50, lunge: 40, both: true }, { s: .14, e: .3, d: .56, m: 1.7, reach: 46, h: 28, kb: 120, lunge: 60, both: true, fin: true }],
+  hammer: [{ s: .2, e: .3, d: .55, m: 2.6, reach: 28, kb: 150, lunge: 30, stag: .5 }, { s: .2, e: .3, d: .55, m: 2.9, reach: 28, kb: 150, lunge: 30, stag: .5 }, { s: .28, e: .4, d: .8, m: 4.8, reach: 34, kb: 260, lunge: 20, stag: .9, shock: 1 }],
+  boots: [{ s: .03, e: .1, d: .18, m: .7, reach: 18, kb: 40, lunge: 70 }, { s: .03, e: .1, d: .18, m: .75, reach: 18, kb: 40, lunge: 70 }, { s: .06, e: .14, d: .28, m: 1.2, reach: 24, kb: 120, lunge: 130 }]
+};
+function AT() { return WPN_ATK[P.wp] || ATK; }
+function wpData() { if (!save.wp) save.wp = {}; for (const id of WPN_IDS) if (!save.wp[id]) save.wp[id] = { o: id === 'fist' ? 1 : 0, lv: 1, k: 0 }; if (!save.wsel || !save.wp[save.wsel].o) save.wsel = 'fist'; return save.wp; }
+const wpLv = id => wpData()[id].lv;
+function curWp() { const id = (run && run.wp) || save.wsel || 'fist'; return WPN[id] ? id : 'fist'; }
+function wpRecalc(s) {
+  const id = curWp(), W = WPN[id], lv = wpLv(id);
+  s.atk *= (W.atkM || 1) * lvMul(lv); s.aspd += (W.aspd || 0) + (lv >= 10 ? .1 : 0); s.spd *= W.spd || 1; s.jump *= W.jump || 1;
+  s.parWin += W.parWin || 0; s.dr += W.dr || 0; s.dashCd *= W.dashCd || 1; s.crit += lv >= 10 ? .10 : lv >= 5 ? .05 : 0; s.wid = id; s.wlv = lv;
+}
+function wpKill() { const d = wpData()[P.wp || 'fist']; d.k++; if (P.wp === 'scythe') { healP(P.maxHp * (.02 + .002 * wpLv('scythe'))); P.souls = Math.min(10, (P.souls || 0) + 1); } }
+function wpHit(e, w) {
+  if (w.stag && !e.boss && !e.heavy && !e.dead) e.stag = Math.max(e.stag || 0, w.stag);
+  if (P.wp === 'boots') { P.adC = 0; P.airDash = false; }
+  if (P.wp === 'scythe' && w.fin && (P.souls || 0) >= 10) {
+    P.souls = 0; popSyn('CEIFA!', 'v'); shake(4);
+    for (const s of [-1, 1]) proj({ own: 'p', x: P.x + s * 10, y: P.y - 10, vx: s * 170, r: 7, dmg: ST.atk * 2.2, c: 'v', kind: 'blade', big: true, pierce: true, life: 1.1, trail: 'V', par: false, kb: 100 });
+  }
+  if (P.wp === 'hammer') { if (w.shock && !P.shockDone) { P.shockDone = true; groundShock(P.x + P.face * 26, 1.1); } }
+}
+function groundShock(x, mul) {
+  shake(7); sfx('boom'); fx({ dur: .35, draw(p) { ring(x, GY - 3, 4 + p.t / p.dur * 55, 'y', 1 - p.t / p.dur); ring(x, GY - 3, 2 + p.t / p.dur * 34, 'w', 1 - p.t / p.dur); } });
+  burst(x, GY - 2, 16, ['y', 'w', 'g'], 110, .45, 2, 90);
+  for (const s of [-1, 1]) proj({ own: 'p', x: x + s * 8, y: GY - 4, vx: s * 150, kind: 'shock', ground: true, r: 6, dmg: ST.atk * mul, c: 'y', pierce: true, life: .7, par: false, kb: 150 });
+}
+function wpParry(e) {
+  if (P.wp !== 'shield') return;
+  popSyn('ESCUDADA!', 't'); shake(5);
+  fx({ dur: .4, draw(p) { ring(P.x, P.y - 9, 4 + p.t / p.dur * 70, 't', 1 - p.t / p.dur); ring(P.x, P.y - 9, 2 + p.t / p.dur * 48, 'w', 1 - p.t / p.dur); } });
+  for (const q of EN) { if (q.dead || q.dying) continue; if (Math.abs(q.x - P.x) < 75 && Math.abs(q.y - P.y) < 40) { dmgE(q, ST.atk * 2.2, { src: 'melee', kb: 230, crit: true, noHs: true }); if (!q.boss && !q.heavy) q.stag = Math.max(q.stag || 0, .7); } }
+  barrier(4 + wpLv('shield'));
+}
+// ---- movimento especial (antes da integração) ----
+function wpMove(dt, mx) {
+  if (P.dead) return;
+  if (P.kick > 0) { P.vx = P.face * 190; P.vy = Math.max(P.vy, 270); }
+  if (P.slam > 0) { P.vx *= .5; P.vy = Math.max(P.vy, 400); }
+  if (P.wp !== 'boots' || P.onG || P.dashT > 0 || P.kick > 0 || P.hurtT > 0) { P.gl = 0; return; }
+  if (In.jmp && P.vy > 5) {
+    P.gl = Math.min(1, (P.gl || 0) + dt * 1.6);
+    P.vy = Math.min(P.vy, 34); const dir = mx || P.face * .55;
+    P.vx = lerp(P.vx, dir * ST.spd * (1.5 + .5 * P.gl), Math.min(1, dt * 6)); if (mx) P.face = sgn(mx);
+    if (Math.random() < .6) part(P.x - P.face * 5, P.y - rnd(2, 10), -P.face * rnd(20, 60), rnd(-6, 6), .3, pick(['c', 'w']), 1, 0);
+  } else P.gl = Math.max(0, (P.gl || 0) - dt * 3);
+}
+const airDashOK = () => P.wp === 'boots' ? (P.adC || 0) < 3 : !P.airDash;
+function bootsKick() { P.kick = .55; P.atkT = -1; P.parT = -1; P.hitL.length = 0; P.vx = P.face * 190; P.vy = 270; P.sx = .8; P.sy = 1.25; sfx('dash'); }
+function hammerSlam() { P.slam = 1; P.atkT = -1; P.parT = -1; P.dashT = 0; P.vy = 200; sfx('dash'); }
+// ---- após a física ----
+function wpTick(dt) {
+  if (P.dead) return;
+  if (P.kick > 0) {
+    P.kick -= dt; part(P.x - P.face * 4, P.y - rnd(2, 12), -P.face * 30, -20, .3, pick(['c', 'w', 'y']), 1, 0);
+    for (const e of EN) {
+      if (e.dead || e.dying || P.hitL.indexOf(e) >= 0) continue; const b = ebox(e);
+      if (ov(P.x - 8, P.y - 16, 16, 18, b.x, b.y, b.w, b.h)) {
+        P.hitL.push(e); P.hitN++; dmgE(e, ST.atk * 2.1, { src: 'melee', crit: Math.random() < ST.crit, kb: 170, fin: true });
+        P.kick = 0; P.vy = -250; P.vx = -P.face * 30; P.adC = 0; P.airDash = false; P.dashCd = 0; P.inv = Math.max(P.inv, .25); P.sx = .8; P.sy = 1.25; popSyn('VOADORA!', 'c'); break;
+      }
+    }
+    if (P.kick > 0 && P.onG) { P.kick = 0; burst(P.x, P.y, 8, ['c', 'g'], 60, .3, 1, 0); }
+  }
+  if (P.slam > 0 && P.onG) {
+    P.slam = 0; groundShock(P.x, 1.0);
+    for (const e of EN) { if (e.dead || e.dying) continue; if (Math.abs(e.x - P.x) < 58 && e.y > GY - 30) { dmgE(e, ST.atk * 2.8, { src: 'melee', kb: 220, fin: true }); if (!e.boss && !e.heavy) e.stag = Math.max(e.stag || 0, .9); } }
+    P.recT = Math.max(P.recT, .0); P.atkT = -1; P.comboT = .2;
+  }
+}
+// ---- visual das armas ----
+function drawWpnAt(id, x, y, f, prog, t, o) {
+  o = o || {};
+  if (id === 'shield') {
+    const px = x + f * (6 + (prog >= 0 ? Math.min(9, prog * 18) : 0)); R(px - 3, y - 16, 6, 14, 'u'); R(px - 3, y - 16, 6, 1, 'w'); R(px - 3, y - 3, 6, 1, 'D'); R(px - 1, y - 12, 2, 6, 'y'); R(px - 3 + (f > 0 ? 0 : 5), y - 15, 1, 12, 'U');
+  } else if (id === 'scythe') {
+    let a = prog >= 0 ? -2.4 + 3.6 * prog : -1.15; const L = 30, hx = x + f * 3, hy = y - 9; const tx = hx + f * Math.cos(a) * L, ty = hy + Math.sin(a) * L;
+    line(hx - f * Math.cos(a) * 6, hy - Math.sin(a) * 6, tx, ty, 'U');
+    const nx = -Math.sin(a), ny = Math.cos(a); line(tx, ty, tx + f * (Math.cos(a) * 3 + nx * 9), ty + Math.sin(a) * 3 + ny * 9, 'w'); line(tx + 1, ty + 1, tx + f * (Math.cos(a) * 1 + nx * 7), ty + Math.sin(a) * 1 + ny * 7, 'v');
+    if (prog >= 0) for (let i = 0; i < 6; i++) { const aa = a - (6 - i) * .16; R(rint(hx + f * Math.cos(aa) * (L + 4)), rint(hy + Math.sin(aa) * (L + 4)), 2, 2, i > 3 ? 'w' : 'V'); }
+  } else if (id === 'hammer') {
+    let a = prog >= 0 ? -2.6 + 3.6 * Math.min(1, Math.pow(Math.max(0, (prog - .35) / .5), .7)) : -2.2; if (prog >= 0 && prog < .35) a = -2.6 - .25 * Math.sin(prog / .35 * 3.14);
+    const L = 21, hx = x + f * 2, hy = y - 9, tx = hx + f * Math.cos(a) * L, ty = hy + Math.sin(a) * L;
+    line(hx, hy, tx, ty, 'n'); R(rint(tx) - 5, rint(ty) - 4, 10, 8, 'G'); R(rint(tx) - 5, rint(ty) - 4, 10, 2, 'w'); R(rint(tx) - 5, rint(ty) + 2, 10, 2, 'D');
+  } else if (id === 'boots') {
+    R(x - 4, y - 3, 3, 3, 'c'); R(x + 1, y - 3, 3, 3, 'c'); R(x - 4, y - 3, 3, 1, 'w'); R(x + 1, y - 3, 3, 1, 'w'); R(x - 5, y - 1, 1, 1, 'y'); R(x + 4, y - 1, 1, 1, 'y');
+    if (o.air) { const k = Math.sin(t * 30); R(x - f * 6, y - 4 + k, 2, 1, 'w'); R(x - f * 8, y - 2 - k, 2, 1, 'c'); }
+    if (o.glide) { for (let i = 0; i < 4; i++) { line(x - f * (3 + i * 3), y - 12 + i * 2, x - f * (12 + i * 4), y - 16 + i * 3, i % 2 ? 'w' : 'c'); } }
+  }
+}
+function drawWpn() {
+  const id = P.wp; if (!id || id === 'fist') return;
+  const w = AT()[P.atkN], prog = P.atkT >= 0 ? P.atkT / P.atkDur : -1;
+  if (id === 'boots' && P.kick > 0) { R(rint(P.x) - 5, rint(P.y) - 4, 10, 3, 'c'); disc(P.x + P.face * 6, P.y - 2, 5, 'w', .35); }
+  if (id === 'hammer' && P.slam > 0) { drawWpnAt('hammer', P.x, P.y, P.face, .9, G.t); return; }
+  drawWpnAt(id, P.x, P.y, P.face, id === 'boots' ? -1 : prog, G.t, { air: !P.onG, glide: (P.gl || 0) > .05 });
+}
+function drawWpnHUD() {
+  const id = P.wp || 'fist';
+  const W = WPN[id]; txt(W.n + ' N' + wpLv(id), 4, 38, W.c, 1);
+  if (id === 'scythe') { R(4, 46, 42, 4, 'k'); R(5, 47, rint(40 * (P.souls || 0) / 10), 2, (P.souls || 0) >= 10 ? 'w' : 'v'); }
+  if (id === 'boots') for (let i = 0; i < 3; i++) R(4 + i * 7, 46, 5, 3, i < 3 - (P.adC || 0) ? 'c' : 'G');
+}
+// ---- tela de armas ----
+SC.wpn = {
+  sel: 'fist', enter() { wpData(); this.sel = save.wsel; },
+  draw() {
+    stdBG(); dim(.75); header('ARMAS', 'NIVEL MAXIMO 10'); coinsBadge(W - 8, 17, 'r');
+    if (btn(262, 2, 52, 10, 'VOLTAR', {})) { go('menu'); return; }
+    const D = wpData();
+    WPN_IDS.forEach((id, i) => { const y = 20 + i * 27, W2 = WPN[id], d = D[id]; const on = this.sel === id;
+      panel(6, y, 106, 24, on ? 'U' : 'd', on ? W2.c : 'U'); txt(W2.n, 12, y + 5, d.o ? W2.c : 'G'); txt(d.o ? 'NIVEL ' + d.lv + (save.wsel === id ? '  EQUIPADA' : '') : 'BLOQUEADA', 12, y + 14, d.o ? 'w' : 'G');
+      if (tap(6, y, 106, 24)) { this.sel = id; sfx('ui'); } });
+    const id = this.sel, W2 = WPN[id], d = D[id], x0 = 120;
+    panel(x0, 20, 194, 137, 'k', W2.c);
+    cx.save(); cx.translate(x0 + 34, 84); cx.scale(2.2, 2.2); human(0, 0, 1, PO, { t: G.t, run: false, air: false, atk: -1, sx: 1, sy: 1 });
+    const ph = (G.t * .9) % 1.4; drawWpnAt(id, 0, 0, 1, id === 'fist' ? -1 : (ph < 1 ? ph : -1), G.t); cx.restore();
+    txt(W2.n, x0 + 100, 26, W2.c, 2); W2.d.forEach((l, i) => txt(l, x0 + 6, 92 + i * 8, 'w'));
+    // níveis
+    for (let i = 1; i <= 10; i++) R(x0 + 70 + i * 11 - 11, 48, 9, 6, i <= d.lv ? (i === 10 ? 'y' : W2.c) : 'D');
+    txt('DANO x' + lvMul(d.lv).toFixed(2) + (d.lv < 10 ? ' -> x' + lvMul(d.lv + 1).toFixed(2) : ' MAX'), x0 + 70, 58, 'y');
+    txt('ABATES COM ELA: ' + d.k, x0 + 70, 67, 'g'); if (d.lv >= 5) txt(d.lv >= 10 ? 'BONUS: +10% CRIT E +10% VEL.' : 'BONUS: +5% CRITICO', x0 + 70, 76, 'l');
+    const by = 130;
+    if (!d.o) { if (btn(x0 + 6, by, 182, 20, 'COMPRAR  ' + W2.cost, { t: 'y', off: save.coins < W2.cost })) { save.coins -= W2.cost; d.o = 1; save.wsel = id; recalc(); saveNow(); toast('ARMA NOVA', W2.n, W2.c); } }
+    else {
+      const nl = d.lv + 1, need = WLV_K[nl], cost = WLV_COST[nl];
+      if (d.lv < 10) { const lack = d.k < need; if (btn(x0 + 6, by, 112, 20, lack ? 'FALTAM ' + (need - d.k) + ' ABATES' : 'EVOLUIR  ' + cost, { t: 'g', off: lack || save.coins < cost, sub: undefined })) { save.coins -= cost; d.lv = nl; recalc(); saveNow(); sfx('win'); toast('NIVEL ' + nl, W2.n, W2.c); } }
+      else txt('NIVEL MAXIMO!', x0 + 62, by + 7, 'y', 1, 'c');
+      if (btn(x0 + 124, by, 64, 20, save.wsel === id ? 'EQUIPADA' : 'EQUIPAR', { off: save.wsel === id })) { save.wsel = id; recalc(); saveNow(); }
+    }
+  }
+};
+
 /* ====== 8b. CODEX, CONQUISTAS, CABEÇAS PERSONALIZÁVEIS E AVISOS ====== */
 // ---- avisos (toasts) ----
 const TOASTS = [];
@@ -2434,7 +2590,7 @@ const TPT = {};
 let deferredPrompt = null, standalone = false;
 
 function startRun(mode) {
-  run = { floor: 1, kills: 0, coins: 0, parries: 0, hurt: 0, t: 0, deadT: 0, mode: mode || 'adv', cards: [], curse: 0, ct: 0, dodges: 0, sandN: 0, kinds: {} }; save.runs++; save.gb = { f: 0, g: 0 }; LATER = []; SF = 1;
+  run = { floor: 1, kills: 0, coins: 0, parries: 0, hurt: 0, t: 0, deadT: 0, mode: mode || 'adv', wp: (wpData(), save.wsel), cards: [], curse: 0, ct: 0, dodges: 0, sandN: 0, kinds: {} }; save.runs++; save.gb = { f: 0, g: 0 }; LATER = []; SF = 1;
   P.hp = undefined; buildPlayer(); P.hp = ST.maxHp; solarT = 4;
   loadFloor(1); go('play'); saveNow();
 }
@@ -2543,7 +2699,7 @@ function sandOverlay() {
   cx.globalAlpha = .13 * k; cx.fillStyle = PAL.p; cx.fillRect(0, 0, W, H); cx.globalAlpha = .08 * k; cx.fillStyle = PAL.k; for (let y = 0; y < H; y += 3) cx.fillRect(0, y, W, 1); cx.globalAlpha = 1;
   R(0, 0, W, 2, 'p'); R(0, H - 2, W, 2, 'p');
 }
-SC.play = { enter() { releaseInput(); G.ts = 1; music(world.boss ? 'boss' : 'play'); }, update: updatePlay, draw() { renderWorld(); sandOverlay(); drawHUD(); drawControls(); drawStatueBtn(); } };
+SC.play = { enter() { releaseInput(); G.ts = 1; music(world.boss ? 'boss' : 'play'); }, update: updatePlay, draw() { renderWorld(); sandOverlay(); drawHUD(); drawControls(); drawStatueBtn(); drawWpnHUD(); } };
 
 /* ---- Seleção de modo ---- */
 const MODES = [
@@ -2616,6 +2772,7 @@ SC.menu = {
     if (btn(30, 122, 82, 16, 'CODEX', { t: 'n' })) go('codex');
     if (btn(119, 122, 82, 16, 'CONQUISTAS', { t: 'y' })) go('ach');
     if (btn(208, 122, 82, 16, 'CABEÇAS')) go('cos');
+    if (btn(208, 140, 82, 11, 'ARMAS', { t: 'r' })) go('wpn');
     if (btn(30, 140, 82, 11, 'CONFIG')) go('config');
     if (!standalone && btn(119, 140, 82, 11, 'INSTALAR', { t: 'g' })) doInstall();
     coinsBadge(8, 5);
@@ -2699,7 +2856,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPromp
 addEventListener('appinstalled', () => { standalone = true; deferredPrompt = null; });
 // ---- inicialização ----
 recalc(); applyCos(); checkAch(); setupPWA(); fit(); go('menu'); requestAnimationFrame(frame);
-window.__g = { G, P, SC, go, startRun, get run() { return run; }, get EN() { return EN; }, get world() { return world; }, In, save, recalc, pressBtn, floorClear, loadFloor, mkEnemy, get ST() { return ST; }, doPull, dmgE, hurtP, KB, EDEF, SYN, ZN: () => ZN, PR: () => PR, killE, equipItem, buyMeta, META, SW_SRC, addHeat, checkAch, codexKill, ACH, forgeChance };
+window.__g = { wpData, WPN, wpLv, curWp, G, P, SC, go, startRun, get run() { return run; }, get EN() { return EN; }, get world() { return world; }, In, save, recalc, pressBtn, floorClear, loadFloor, mkEnemy, get ST() { return ST; }, doPull, dmgE, hurtP, KB, EDEF, SYN, ZN: () => ZN, PR: () => PR, killE, equipItem, buyMeta, META, SW_SRC, addHeat, checkAch, codexKill, ACH, forgeChance };
 
 </script>
 </body>
