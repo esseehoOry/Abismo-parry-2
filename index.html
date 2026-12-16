@@ -1784,7 +1784,7 @@ function grant(id) {
 function doPull(n) {
   const c = pullCost() * (n === 10 ? 9 : n); if (save.coins < c) return null;
   save.coins -= c; const out = []; save.stats.pulls = st0('pulls') + n;
-  for (let i = 0; i < n; i++) { const r = rollRarity(); out.push(grant(ri(0, 2) + '-' + ri(0, 5) + '-' + r)); }
+  for (let i = 0; i < n; i++) { const r = rollRarity(); out.push(grant(ri(0, 2) + '-' + ri(0, NEL - 1) + '-' + r)); }
   recalc(); saveNow(); return out;
 }
 // Forja: chances BEM menores; mais itens ajudam pouco (+5 pontos por item extra) e falhar destrói tudo
